@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/kanaru-ssk/go-http-server/internal/httpapi"
-	"github.com/kanaru-ssk/go-http-server/internal/task"
+	"github.com/kanaru-ssk/go-http-server/internal/model/task"
 )
 
 // shutdownTimeout は処理中のリクエストの完了を待つ最大時間。

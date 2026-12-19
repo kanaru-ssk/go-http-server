@@ -3,18 +3,31 @@
 ## 設計方針
 
 - **標準ライブラリだけで実装する。** ルーティング、JSON、ログ、ID の生成、テストまで、すべて Go の標準ライブラリで実装する。
-- **層は最小限にする。** パッケージは HTTP 層 (`httpapi`) とドメイン層 (`task`) の 2 つだけにする。
-- **依存は一方向にする。** `cmd/server` → `internal/httpapi` → `internal/task` の向きにだけ依存し、`task` は HTTP を知らない。
+- **層は最小限にする。** HTTP の入出力を扱う `internal/httpapi` と、機能ごとのモデルを置く `internal/model/` の 2 つに分ける。
+- **依存は一方向にする。** `cmd/server` → `internal/httpapi` → `internal/model/*` の向きにだけ依存し、モデルは HTTP を知らない。
 - **インターフェースは差し替える境界にだけ置く。** 実装を差し替える前提があるのは永続化 (`task.Store`) だけなので、インターフェースはそこにだけ定義する。
 
 ディレクトリ構成は Go 公式の [Organizing a Go module](https://go.dev/doc/modules/layout#server-project) のサーバープロジェクトの構成に従い、コマンドを `cmd/` に、サーバーの実装を `internal/` に置く。`internal/` 配下のパッケージはこのモジュールの外からは import できない。
 
+```
+internal/
+├── httpapi/      # HTTP の入出力 (MVC の Controller と View に相当)
+└── model/        # 機能ごとのモデル (MVC の Model に相当)
+    └── task/
+```
+
 ```mermaid
 flowchart LR
     main["cmd/server"] --> httpapi["internal/httpapi"]
-    main --> task["internal/task"]
+    main --> task["internal/model/task"]
     httpapi --> task
 ```
+
+### model の意味
+
+ここでの model は MVC の Model と同じく、**データ・ルール・ユースケース・永続化をまとめた機能単位**を指す。構造体だけを集めた場所ではない。API のリクエストやレスポンスの型は `httpapi` に置き、model には置かない。
+
+`internal/httpapi` は、リクエストを解釈して model を呼び出す Controller と、結果を JSON にする View の役割を兼ねる。
 
 ## cmd/server
 
@@ -28,9 +41,9 @@ flowchart LR
 
 `http.Server` にはタイムアウトを設定し、応答の遅いクライアントに接続を占有されないようにしている。サーバー内部のエラーログ (`ErrorLog`) も `slog.NewLogLogger` で構造化ログに揃えている。
 
-## internal/task
+## internal/model/task
 
-タスク管理のドメイン層。HTTP やデータベースなどの入出力の詳細に依存しない。
+タスク管理のモデル。HTTP の詳細に依存せず、永続化は `Store` インターフェースを通して行う。
 
 | ファイル      | 内容                                                            |
 | ------------- | --------------------------------------------------------------- |
@@ -58,7 +71,7 @@ HTTP 層。リクエストを解析して `task.Service` を呼び出し、結�
 
 - **ルートは `NewHandler` に集約する。** この関数を見ればすべてのエンドポイントが分かる。Go 1.22 以降の `ServeMux` のパターン (`"GET /tasks/{id}"` など) でメソッドとパスパラメータを指定し、パスパラメータは `Request.PathValue` で取り出す。
 - **ハンドラにはルールを書かない。** ハンドラは「リクエストの解析 → `Service` の呼び出し → レスポンスの書き込み」だけを行う。
-- **レスポンスの型をドメインの型と分ける。** JSON のフィールド名や形式は API の都合で決め、ドメインの型にフィールドを追加しても自動的に API に露出しないようにする。
+- **レスポンスの型をモデルの型と分ける。** JSON のフィールド名や形式は API の都合で決め、モデルの型にフィールドを追加しても自動的に API に露出しないようにする。
 - **エラーとステータスコードの対応は `writeError` に集約する。**
 
 | エラー                           | ステータスコード                                       |
@@ -83,10 +96,10 @@ JSON の読み書きには Go 1.27 で追加された `encoding/json/v2` を使�
 
 ## テスト
 
-| パッケージ         | 方針                                                                                                      |
-| ------------------ | --------------------------------------------------------------------------------------------------------- |
-| `internal/task`    | `Service` のルールと `MemoryStore` の並行安全性を確認する                                                 |
-| `internal/httpapi` | `NewHandler` が返すハンドラに `httptest` でリクエストを送り、ステータスコード・ヘッダー・ボディを確認する |
+| パッケージ            | 方針                                                                                                      |
+| --------------------- | --------------------------------------------------------------------------------------------------------- |
+| `internal/model/task` | `Service` のルールと `MemoryStore` の並行安全性を確認する                                                 |
+| `internal/httpapi`    | `NewHandler` が返すハンドラに `httptest` でリクエストを送り、ステータスコード・ヘッダー・ボディを確認する |
 
 - 時刻に依存するテストは `synctest.Test` の中で実行する。バブル内の時計は 2000-01-01 00:00:00 UTC から始まり、`time.Sleep` で即座に進むため、作成日時や更新日時を正確に検証できる。
 - テスト中のログは `t.Output()` に出力し、失敗したテストや `go test -v` のときだけ表示されるようにしている。
@@ -102,11 +115,16 @@ JSON の読み書きには Go 1.27 で追加された `encoding/json/v2` を使�
 
 ### リソースを追加する
 
-`internal/task` と同じ構成で新しいパッケージ (例: `internal/user`) を作り、`internal/httpapi` にハンドラを追加して、`cmd/server` で組み立てる。
+`internal/model/task` と同じ構成で新しいパッケージ (例: `internal/model/user`) を作り、`internal/httpapi` にハンドラを追加して、`cmd/server` で組み立てる。
+
+モデル同士は直接 import しない (例: `task` から `user` を import しない)。逆向きの依存が必要になった時点で循環参照になるためである。複数のモデルをまたぐ処理は、それらに依存する上位のパッケージに置く。
+
+- **読み取り (JOIN が必要なものなど)**: 専用のパッケージ (例: `internal/model/taskview`) を作り、結果の型と `Store` インターフェースを定義する。データベースで実装する場合は、その `Store` の実装で JOIN を書く。
+- **書き込み (複数のモデルを同時に更新するもの)**: 同時に更新しないと整合性が保てないなら、まず 1 つのモデルにまとめるべきかを検討する。別のモデルのままにする場合は、両方の `Service` を呼ぶ上位のパッケージを作る。
 
 ### データベースを使う
 
-`database/sql` と各データベースのドライバを使って `task.Store` を実装し、`cmd/server/main.go` の `task.NewMemoryStore()` と差し替える。ドメイン層と HTTP 層を変更する必要はない。なお、ドライバは外部モジュールになるため、このリポジトリの範囲外としている。
+`database/sql` と各データベースのドライバを使って `task.Store` を実装し、`cmd/server/main.go` の `task.NewMemoryStore()` と差し替える。モデルのほかのコードと HTTP 層を変更する必要はない。なお、ドライバは外部モジュールになるため、このリポジトリの範囲外としている。
 
 ### ミドルウェアを追加する
 

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/kanaru-ssk/go-http-server/internal/httpapi"
-	"github.com/kanaru-ssk/go-http-server/internal/task"
+	"github.com/kanaru-ssk/go-http-server/internal/model/task"
 )
 
 // newHandler はテスト用のハンドラを返す。ログはテストの出力に書き込まれる。

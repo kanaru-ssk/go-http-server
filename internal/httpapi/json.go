@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/kanaru-ssk/go-http-server/internal/task"
+	"github.com/kanaru-ssk/go-http-server/internal/model/task"
 )
 
 // maxRequestBodyBytes はリクエストボディの最大サイズ。
@@ -76,7 +76,7 @@ func (a *api) writeProblem(w http.ResponseWriter, r *http.Request, status int, d
 }
 
 // writeError はエラーの種類に応じたステータスコードでエラーレスポンスを書き込む。
-// ドメインのエラーと HTTP のステータスコードの対応はここに集約する。
+// モデルのエラーと HTTP のステータスコードの対応はここに集約する。
 func (a *api) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	if merr, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		a.writeProblem(w, r, http.StatusRequestEntityTooLarge,
