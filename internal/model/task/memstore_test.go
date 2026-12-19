@@ -6,7 +6,7 @@ import (
 	"testing"
 	"uuid"
 
-	"github.com/kanaru-ssk/go-http-server/internal/task"
+	"github.com/kanaru-ssk/go-http-server/internal/model/task"
 )
 
 // Update は読み取りから保存までをアトミックに行うため、

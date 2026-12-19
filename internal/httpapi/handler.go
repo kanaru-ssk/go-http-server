@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/kanaru-ssk/go-http-server/internal/task"
+	"github.com/kanaru-ssk/go-http-server/internal/model/task"
 )
 
 // NewHandler は API のすべてのルートを登録した http.Handler を返す。

@@ -1,4 +1,4 @@
-// Package task はタスク管理のドメインロジックを提供する。
+// Package task はタスク管理のモデル (データ、ルール、ユースケース、永続化) を提供する。
 //
 // このパッケージは HTTP やデータベースなどの入出力の詳細に依存しない。
 // 永続化は [Store] インターフェースを通して行う。
@@ -20,7 +20,7 @@ var (
 	// ErrNotFound はタスクが存在しないことを表す。
 	ErrNotFound = errors.New("task not found")
 
-	// ErrInvalid は入力値がドメインのルールに違反していることを表す。
+	// ErrInvalid は入力値がタスクのルールに違反していることを表す。
 	// 返されるエラーは ErrInvalid をラップし、違反内容をメッセージに含む。
 	ErrInvalid = errors.New("invalid task")
 )

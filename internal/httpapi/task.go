@@ -5,11 +5,11 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/kanaru-ssk/go-http-server/internal/task"
+	"github.com/kanaru-ssk/go-http-server/internal/model/task"
 )
 
 // taskResponse は API が返すタスクの表現。
-// ドメインの型と分けることで、内部の変更が API に漏れないようにする。
+// モデルの型と分けることで、内部の変更が API に漏れないようにする。
 type taskResponse struct {
 	ID        uuid.UUID   `json:"id"`
 	Title     string      `json:"title"`

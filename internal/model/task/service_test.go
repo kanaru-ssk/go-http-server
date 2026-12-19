@@ -8,7 +8,7 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/kanaru-ssk/go-http-server/internal/task"
+	"github.com/kanaru-ssk/go-http-server/internal/model/task"
 )
 
 func newService() *task.Service {
