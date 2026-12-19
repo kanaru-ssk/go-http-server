@@ -2,9 +2,9 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"os/signal"
 	"sync"
 	"syscall"
@@ -14,12 +14,21 @@ import (
 	"github.com/kanaru-ssk/go-http-server/infrastructure/memory"
 	memorytask "github.com/kanaru-ssk/go-http-server/infrastructure/memory/task"
 	"github.com/kanaru-ssk/go-http-server/interface/http/handler"
+	"github.com/kanaru-ssk/go-http-server/interface/http/middleware"
 	"github.com/kanaru-ssk/go-http-server/lib/id"
 	"github.com/kanaru-ssk/go-http-server/lib/tx"
 	"github.com/kanaru-ssk/go-http-server/usecase"
 )
 
+// maxRequestBodyBytes はリクエストボディの最大サイズ
+const maxRequestBodyBytes = 1 << 20 // 1 MiB
+
 func main() {
+	os.Exit(run())
+}
+
+// run は HTTP サーバーを起動し、終了時のプロセスの終了コードを返す。
+func run() int {
 	// OSシグナルに反応してHTTPサーバーをGraceful Shutdownさせるコンテキストを用意
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
 	defer stop()
@@ -32,24 +41,37 @@ func main() {
 
 	addr := ":8000"
 	srv := &http.Server{
-		Addr:    addr,
-		Handler: app.Handler,
+		Addr:              addr,
+		Handler:           app.Handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
+	serveErr := make(chan error, 1)
 	go func() {
-		slog.InfoContext(ctx, "main.main: starting http server", "addr", addr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.ErrorContext(ctx, "main.main: http.Server.ListenAndServe", "err", err)
-		}
+		slog.InfoContext(ctx, "main.run: starting http server", "addr", addr)
+		serveErr <- srv.ListenAndServe()
 	}()
 
-	<-ctx.Done()
-	slog.InfoContext(context.Background(), "main.main: shutdown signal received")
+	select {
+	case err := <-serveErr:
+		// ListenAndServe は Shutdown を呼ぶまでは常にエラーで終了する（ポートの使用中など）
+		slog.ErrorContext(ctx, "main.run: http.Server.ListenAndServe", "err", err)
+		return 1
+	case <-ctx.Done():
+		slog.InfoContext(context.Background(), "main.run: shutdown signal received")
+	}
+
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		slog.ErrorContext(context.Background(), "main.main: http.Server.Shutdown", "err", err)
+		slog.ErrorContext(context.Background(), "main.run: http.Server.Shutdown", "err", err)
+		return 1
 	}
+
+	return 0
 }
 
 type Application struct {
@@ -80,5 +102,7 @@ func dependencyInjection(idGenerator id.Generator, txManager tx.Manager, tasks m
 	mux.HandleFunc("POST /core/v1/task/delete", taskHandler.HandleDeleteV1)
 	mux.HandleFunc("POST /core/v1/task/done", taskHandler.HandleDoneV1)
 
-	return Application{Handler: mux}
+	return Application{
+		Handler: middleware.MaxBytes(middleware.JSONFallback(mux), maxRequestBodyBytes),
+	}
 }

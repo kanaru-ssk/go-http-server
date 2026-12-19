@@ -61,6 +61,7 @@ func (t *Task) UpdateStatus(status Status) error {
 		return fmt.Errorf("task.UpdateStatus: %w", err)
 	}
 	t.Status = ps
+	t.UpdatedAt = time.Now()
 	return nil
 }
 
@@ -84,6 +85,7 @@ var (
 	ErrInvalidStatus = errors.New("task: invalid status")
 	ErrInvalidTitle  = errors.New("task: invalid title")
 	ErrNotFound      = errors.New("task: not found")
+	ErrAlreadyExists = errors.New("task: already exists")
 )
 ```
 
@@ -162,14 +164,17 @@ func (u *TaskUseCase) Get(ctx context.Context, id string) (*task.Task, error) {
 
 ## interface
 
-domain, usecase が特定の DB や外部 API、フレームワークに依存しないように interface レイヤーで吸収する。
+HTTP などの外部からの入力形式や出力形式の違いを interface レイヤーで吸収し、usecase が特定のフレームワークやリクエスト形式に依存しないようにする。
 
 ```
 ├── interface/
 │   └── http/
-│       ├── hundler/
+│       ├── handler/
 │       │   ├── healthz.go
 │       │   └── task.go
+│       ├── middleware/
+│       │   ├── json_fallback.go # ルート不一致(404, 405)時にJSONのエラーを返す
+│       │   └── max_bytes.go     # リクエストボディのサイズ上限
 │       └── response/
 │           ├── error.go
 │           ├── render.go
@@ -191,37 +196,26 @@ func (h *TaskHandler) HandleGetV1(w http.ResponseWriter, r *http.Request) {
 
 	// 型のパースだけinterfaceレイヤーで行う。
 	// 詳細なバリデーションはusecase以降で行う。
-	// 400
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-		slog.WarnContext(ctx, "handler.TaskHandler.HandleGetV1: request json decode error", "err", err)
-		response.RenderJson(ctx, w, http.StatusBadRequest, response.ErrorJson{ErrorCode: response.ErrInvalidRequestBody})
+	// 400, 413
+	if err := json.UnmarshalRead(r.Body, &request); err != nil {
+		response.RenderDecodeError(ctx, w, "handler.TaskHandler.HandleGetV1", err)
 		return
 	}
 
 	t, err := h.taskUseCase.Get(ctx, request.ID)
-
-	// 200
-	if err == nil {
-		response.RenderJson(ctx, w, http.StatusOK, response.MapTask(t))
+	if err != nil {
+		response.RenderError(ctx, w, "handler.TaskHandler.HandleGetV1", err, []response.ErrResMap{
+			// 400
+			{Err: task.ErrInvalidID, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrTaskInvalidID},
+			// 404
+			{Err: task.ErrNotFound, StatusCode: http.StatusNotFound, ErrorCode: response.ErrNotFound},
+			// 500: 上記以外
+		})
 		return
 	}
 
-	maps := []response.ErrResMap{
-		// 400
-		{Err: task.ErrInvalidID, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrInvalidRequestBody},
-	}
-
-	for _, m := range maps {
-		if errors.Is(err, m.Err) {
-			slog.ErrorContext(ctx, "handler.TaskHandler.HandleGetV1", "err", err)
-			response.RenderJson(ctx, w, m.StatusCode, response.ErrorJson{ErrorCode: m.ErrorCode})
-			return
-		}
-	}
-
-	// 500
-	slog.ErrorContext(ctx, "handler.TaskHandler.HandleGetV1", "err", err)
-	response.RenderJson(ctx, w, http.StatusInternalServerError, response.ErrorJson{ErrorCode: response.ErrInternalServerError})
+	// 200
+	response.RenderJson(ctx, w, http.StatusOK, response.MapTask(t))
 }
 ```
 
@@ -238,6 +232,8 @@ func (h *TaskHandler) HandleGetV1(w http.ResponseWriter, r *http.Request) {
 内部から外向きのリクエストを処理する。
 
 domain 層で定義した interface の実装を行う。DB や外部 API などとのやり取りを実装する。
+
+メモリ実装では、保存済みのデータと呼び出し側でポインタを共有しないよう、読み書きのどちらでも Task を複製して扱う。
 
 ```go
 func NewRepository(

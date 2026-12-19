@@ -9,4 +9,5 @@ var (
 	ErrInvalidStatus = errors.New("task: invalid status")
 	ErrInvalidTitle  = errors.New("task: invalid title")
 	ErrNotFound      = errors.New("task: not found")
+	ErrAlreadyExists = errors.New("task: already exists")
 )

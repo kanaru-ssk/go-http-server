@@ -61,40 +61,41 @@ func (h *TaskHandler) HandleGetV1(w http.ResponseWriter, r *http.Request) {
 		ID string `json:"id"`
 	}
 
-	ctx := r.Context()
-
 	// 型のパースだけinterfaceレイヤーで行う。
 	// 詳細なバリデーションはusecase以降で行う。
-	// 400
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-		slog.WarnContext(ctx, "handler.TaskHandler.HandleGetV1: request json decode error", "err", err)
-		response.RenderJson(ctx, w, http.StatusBadRequest, response.ErrorJson{ErrorCode: response.ErrInvalidRequestBody})
+	// 400, 413
+	if err := json.UnmarshalRead(r.Body, &request); err != nil {
+		response.RenderDecodeError(ctx, w, "handler.TaskHandler.HandleGetV1", err)
 		return
 	}
 
 	t, err := h.taskUseCase.Get(ctx, request.ID)
-
-	// 200
-	if err == nil {
-		response.RenderJson(ctx, w, http.StatusOK, response.MapTask(t))
+	if err != nil {
+		response.RenderError(ctx, w, "handler.TaskHandler.HandleGetV1", err, []response.ErrResMap{
+			// 400
+			{Err: task.ErrInvalidID, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrTaskInvalidID},
+			// 404
+			{Err: task.ErrNotFound, StatusCode: http.StatusNotFound, ErrorCode: response.ErrNotFound},
+			// 500: 上記以外
+		})
 		return
 	}
 
-	maps := []response.ErrResMap{
-		// 400
-		{Err: task.ErrInvalidID, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrInvalidRequestBody},
-	}
-
-	for _, m := range maps {
-		if errors.Is(err, m.Err) {
-			slog.ErrorContext(ctx, "handler.TaskHandler.HandleGetV1", "err", err)
-			response.RenderJson(ctx, w, m.StatusCode, response.ErrorJson{ErrorCode: m.ErrorCode})
-			return
-		}
-	}
-
-	// 500
-	slog.ErrorContext(ctx, "handler.TaskHandler.HandleGetV1", "err", err)
-	response.RenderJson(ctx, w, http.StatusInternalServerError, response.ErrorJson{ErrorCode: response.ErrInternalServerError})
+	// 200
+	response.RenderJson(ctx, w, http.StatusOK, response.MapTask(t))
 }
 ```
+
+## エラーレスポンス
+
+エラー時はステータスコードと共に、以下の形式の JSON を返す。
+
+```json
+{ "errorCode": "NOT_FOUND" }
+```
+
+- `errorCode` は `interface/http/response` 配下で定義する。
+- ルーティングに一致しない場合も JSON を返す（404: `NOT_FOUND`、405: `METHOD_NOT_ALLOWED`）。
+- リクエストボディの上限は 1 MiB。超えた場合は 413: `REQUEST_BODY_TOO_LARGE` を返す。
+- usecase が返したエラーとレスポンスの対応は handler ごとに `[]response.ErrResMap` で定義し、`response.RenderError` に渡す。どれにも該当しない場合は 500: `INTERNAL_SERVER_ERROR` を返す。
+- ログは 4xx を Warn、5xx を Error で出力する。

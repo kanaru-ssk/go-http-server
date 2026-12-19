@@ -7,32 +7,27 @@
 ```go
 // POST /core/v1/task/done
 func (h *TaskHandler) HandleDoneV1(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		ID string `json:"id"`
-	}
-	var successResponse response.Task
-	var errorResponse response.Error
-
 	ctx := r.Context()
 
-	// 400
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		slog.WarnContext(ctx, "handler.TaskHandler.HandleDoneV1", "err", err)
-		errorResponse = response.MapError(response.ErrInvalidRequestBody)
-		response.RenderJson(ctx, w, http.StatusBadRequest, errorResponse)
+	var request struct {
+		ID string `json:"id"`
+	}
+
+	// 400, 413
+	if err := json.UnmarshalRead(r.Body, &request); err != nil {
+		response.RenderDecodeError(ctx, w, "handler.TaskHandler.HandleDoneV1", err)
 		return
 	}
 
 	// 他のチームの作業に影響しないように、開発中はmockデータを返しておく
-	// 204
-	successResponse = response.Task{
+	// 200
+	response.RenderJson(ctx, w, http.StatusOK, response.Task{
 		ID:        "id",
 		Title:     "title",
 		Status:    "TODO",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
-	response.RenderJson(ctx, w, http.StatusOK, successResponse)
+	})
 
 	// 400
 

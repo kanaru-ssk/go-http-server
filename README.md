@@ -17,6 +17,7 @@ curl -X POST localhost:8000/core/v1/task/list
 curl -X POST localhost:8000/core/v1/task/create -d '{ "title": "title_01" }'
 curl -X POST localhost:8000/core/v1/task/update -d '{ "id": "id_01", "title": "title_updated", "status": "DONE" }'
 curl -X POST localhost:8000/core/v1/task/delete -d '{ "id": "id_01" }'
+curl -X POST localhost:8000/core/v1/task/done -d '{ "id": "id_01" }' # 開発中のため mock データを返す
 ```
 
 ## ドキュメント

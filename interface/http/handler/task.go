@@ -2,8 +2,6 @@ package handler
 
 import (
 	"encoding/json/v2"
-	"errors"
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -32,39 +30,26 @@ func (h *TaskHandler) HandleGetV1(w http.ResponseWriter, r *http.Request) {
 		ID string `json:"id"`
 	}
 
-	// 400
+	// 400, 413
 	if err := json.UnmarshalRead(r.Body, &request); err != nil {
-		slog.WarnContext(ctx, "handler.TaskHandler.HandleGetV1: request json decode error", "err", err)
-		response.RenderJson(ctx, w, http.StatusBadRequest, response.ErrorJson{ErrorCode: response.ErrInvalidRequestBody})
+		response.RenderDecodeError(ctx, w, "handler.TaskHandler.HandleGetV1", err)
 		return
 	}
 
 	t, err := h.taskUseCase.Get(ctx, request.ID)
-
-	// 200
-	if err == nil {
-		response.RenderJson(ctx, w, http.StatusOK, response.MapTask(t))
+	if err != nil {
+		response.RenderError(ctx, w, "handler.TaskHandler.HandleGetV1", err, []response.ErrResMap{
+			// 400
+			{Err: task.ErrInvalidID, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrTaskInvalidID},
+			// 404
+			{Err: task.ErrNotFound, StatusCode: http.StatusNotFound, ErrorCode: response.ErrNotFound},
+			// 500: 上記以外
+		})
 		return
 	}
 
-	maps := []response.ErrResMap{
-		// 400
-		{Err: task.ErrInvalidID, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrTaskInvalidID},
-		// 404
-		{Err: task.ErrNotFound, StatusCode: http.StatusNotFound, ErrorCode: response.ErrNotFound},
-	}
-
-	for _, m := range maps {
-		if errors.Is(err, m.Err) {
-			slog.ErrorContext(ctx, "handler.TaskHandler.HandleGetV1", "err", err)
-			response.RenderJson(ctx, w, m.StatusCode, response.ErrorJson{ErrorCode: m.ErrorCode})
-			return
-		}
-	}
-
-	// 500
-	slog.ErrorContext(ctx, "handler.TaskHandler.HandleGetV1", "err", err)
-	response.RenderJson(ctx, w, http.StatusInternalServerError, response.ErrorJson{ErrorCode: response.ErrInternalServerError})
+	// 200
+	response.RenderJson(ctx, w, http.StatusOK, response.MapTask(t))
 }
 
 // POST /core/v1/task/list
@@ -72,16 +57,14 @@ func (h *TaskHandler) HandleListV1(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	t, err := h.taskUseCase.List(ctx)
-
-	// 200
-	if err == nil {
-		response.RenderJson(ctx, w, http.StatusOK, response.MapTaskList(t))
+	if err != nil {
+		// 500
+		response.RenderError(ctx, w, "handler.TaskHandler.HandleListV1", err, nil)
 		return
 	}
 
-	// 500
-	slog.ErrorContext(ctx, "handler.TaskHandler.HandleListV1", "err", err)
-	response.RenderJson(ctx, w, http.StatusInternalServerError, response.ErrorJson{ErrorCode: response.ErrInternalServerError})
+	// 200
+	response.RenderJson(ctx, w, http.StatusOK, response.MapTaskList(t))
 }
 
 // POST /core/v1/task/create
@@ -92,37 +75,24 @@ func (h *TaskHandler) HandleCreateV1(w http.ResponseWriter, r *http.Request) {
 		Title string `json:"title"`
 	}
 
-	// 400
+	// 400, 413
 	if err := json.UnmarshalRead(r.Body, &request); err != nil {
-		slog.WarnContext(ctx, "handler.TaskHandler.HandleCreateV1: request json decode error", "err", err)
-		response.RenderJson(ctx, w, http.StatusBadRequest, response.ErrorJson{ErrorCode: response.ErrInvalidRequestBody})
+		response.RenderDecodeError(ctx, w, "handler.TaskHandler.HandleCreateV1", err)
 		return
 	}
 
 	t, err := h.taskUseCase.Create(ctx, request.Title)
-
-	// 200
-	if err == nil {
-		response.RenderJson(ctx, w, http.StatusOK, response.MapTask(t))
+	if err != nil {
+		response.RenderError(ctx, w, "handler.TaskHandler.HandleCreateV1", err, []response.ErrResMap{
+			// 400
+			{Err: task.ErrInvalidTitle, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrTaskInvalidTitle},
+			// 500: 上記以外
+		})
 		return
 	}
 
-	maps := []response.ErrResMap{
-		// 400
-		{Err: task.ErrInvalidTitle, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrTaskInvalidTitle},
-	}
-
-	for _, m := range maps {
-		if errors.Is(err, m.Err) {
-			slog.ErrorContext(ctx, "handler.TaskHandler.HandleCreateV1", "err", err)
-			response.RenderJson(ctx, w, m.StatusCode, response.ErrorJson{ErrorCode: m.ErrorCode})
-			return
-		}
-	}
-
-	// 500
-	slog.ErrorContext(ctx, "handler.TaskHandler.HandleCreateV1", "err", err)
-	response.RenderJson(ctx, w, http.StatusInternalServerError, response.ErrorJson{ErrorCode: response.ErrInternalServerError})
+	// 200
+	response.RenderJson(ctx, w, http.StatusOK, response.MapTask(t))
 }
 
 // POST /core/v1/task/update
@@ -135,41 +105,28 @@ func (h *TaskHandler) HandleUpdateV1(w http.ResponseWriter, r *http.Request) {
 		Status string `json:"status"`
 	}
 
-	// 400
+	// 400, 413
 	if err := json.UnmarshalRead(r.Body, &request); err != nil {
-		slog.WarnContext(ctx, "handler.TaskHandler.HandleUpdateV1: request json decode error", "err", err)
-		response.RenderJson(ctx, w, http.StatusBadRequest, response.ErrorJson{ErrorCode: response.ErrInvalidRequestBody})
+		response.RenderDecodeError(ctx, w, "handler.TaskHandler.HandleUpdateV1", err)
 		return
 	}
 
 	t, err := h.taskUseCase.Update(ctx, request.ID, request.Title, request.Status)
-
-	// 200
-	if err == nil {
-		response.RenderJson(ctx, w, http.StatusOK, response.MapTask(t))
+	if err != nil {
+		response.RenderError(ctx, w, "handler.TaskHandler.HandleUpdateV1", err, []response.ErrResMap{
+			// 400
+			{Err: task.ErrInvalidID, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrTaskInvalidID},
+			{Err: task.ErrInvalidTitle, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrTaskInvalidTitle},
+			{Err: task.ErrInvalidStatus, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrTaskInvalidStatus},
+			// 404
+			{Err: task.ErrNotFound, StatusCode: http.StatusNotFound, ErrorCode: response.ErrNotFound},
+			// 500: 上記以外
+		})
 		return
 	}
 
-	maps := []response.ErrResMap{
-		// 400
-		{Err: task.ErrInvalidID, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrTaskInvalidID},
-		{Err: task.ErrInvalidTitle, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrTaskInvalidTitle},
-		{Err: task.ErrInvalidStatus, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrTaskInvalidStatus},
-		// 404
-		{Err: task.ErrNotFound, StatusCode: http.StatusNotFound, ErrorCode: response.ErrNotFound},
-	}
-
-	for _, m := range maps {
-		if errors.Is(err, m.Err) {
-			slog.ErrorContext(ctx, "handler.TaskHandler.HandleUpdateV1", "err", err)
-			response.RenderJson(ctx, w, m.StatusCode, response.ErrorJson{ErrorCode: m.ErrorCode})
-			return
-		}
-	}
-
-	// 500
-	slog.ErrorContext(ctx, "handler.TaskHandler.HandleUpdateV1", "err", err)
-	response.RenderJson(ctx, w, http.StatusInternalServerError, response.ErrorJson{ErrorCode: response.ErrInternalServerError})
+	// 200
+	response.RenderJson(ctx, w, http.StatusOK, response.MapTask(t))
 }
 
 // POST /core/v1/task/delete
@@ -180,39 +137,25 @@ func (h *TaskHandler) HandleDeleteV1(w http.ResponseWriter, r *http.Request) {
 		ID string `json:"id"`
 	}
 
-	// 400
+	// 400, 413
 	if err := json.UnmarshalRead(r.Body, &request); err != nil {
-		slog.WarnContext(ctx, "handler.TaskHandler.HandleDeleteV1: request json decode error", "err", err)
-		response.RenderJson(ctx, w, http.StatusBadRequest, response.ErrorJson{ErrorCode: response.ErrInvalidRequestBody})
+		response.RenderDecodeError(ctx, w, "handler.TaskHandler.HandleDeleteV1", err)
 		return
 	}
 
-	err := h.taskUseCase.Delete(ctx, request.ID)
+	if err := h.taskUseCase.Delete(ctx, request.ID); err != nil {
+		response.RenderError(ctx, w, "handler.TaskHandler.HandleDeleteV1", err, []response.ErrResMap{
+			// 400
+			{Err: task.ErrInvalidID, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrTaskInvalidID},
+			// 404
+			{Err: task.ErrNotFound, StatusCode: http.StatusNotFound, ErrorCode: response.ErrNotFound},
+			// 500: 上記以外
+		})
+		return
+	}
 
 	// 204
-	if err == nil {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-
-	maps := []response.ErrResMap{
-		// 400
-		{Err: task.ErrInvalidID, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrTaskInvalidID},
-		// 404
-		{Err: task.ErrNotFound, StatusCode: http.StatusNotFound, ErrorCode: response.ErrNotFound},
-	}
-
-	for _, m := range maps {
-		if errors.Is(err, m.Err) {
-			slog.ErrorContext(ctx, "handler.TaskHandler.HandleDeleteV1", "err", err)
-			response.RenderJson(ctx, w, m.StatusCode, response.ErrorJson{ErrorCode: m.ErrorCode})
-			return
-		}
-	}
-
-	// 500
-	slog.ErrorContext(ctx, "handler.TaskHandler.HandleDeleteV1", "err", err)
-	response.RenderJson(ctx, w, http.StatusInternalServerError, response.ErrorJson{ErrorCode: response.ErrInternalServerError})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // POST /core/v1/task/done
@@ -223,10 +166,9 @@ func (h *TaskHandler) HandleDoneV1(w http.ResponseWriter, r *http.Request) {
 		ID string `json:"id"`
 	}
 
-	// 400
+	// 400, 413
 	if err := json.UnmarshalRead(r.Body, &request); err != nil {
-		slog.WarnContext(ctx, "handler.TaskHandler.HandleDoneV1: request json decode error", "err", err)
-		response.RenderJson(ctx, w, http.StatusBadRequest, response.ErrorJson{ErrorCode: response.ErrInvalidRequestBody})
+		response.RenderDecodeError(ctx, w, "handler.TaskHandler.HandleDoneV1", err)
 		return
 	}
 
