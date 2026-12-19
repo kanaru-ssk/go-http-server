@@ -80,8 +80,12 @@ func (u *TaskUseCase) Update(ctx context.Context, id, title string, status strin
 			return err
 		}
 
-		task.UpdateTitle(pt)
-		task.UpdateStatus(ps)
+		if err := task.UpdateTitle(pt); err != nil {
+			return err
+		}
+		if err := task.UpdateStatus(ps); err != nil {
+			return err
+		}
 		if err := u.taskRepository.Update(ctx, tx, task); err != nil {
 			return err
 		}

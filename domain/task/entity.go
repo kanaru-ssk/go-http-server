@@ -27,6 +27,7 @@ func (t *Task) UpdateTitle(title string) error {
 		return fmt.Errorf("task.UpdateTitle: %w", err)
 	}
 	t.Title = pt
+	t.UpdatedAt = time.Now()
 	return nil
 }
 
@@ -36,6 +37,7 @@ func (t *Task) UpdateStatus(status Status) error {
 		return fmt.Errorf("task.UpdateStatus: %w", err)
 	}
 	t.Status = ps
+	t.UpdatedAt = time.Now()
 	return nil
 }
 
