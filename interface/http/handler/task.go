@@ -1,7 +1,7 @@
 package handler
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -33,7 +33,7 @@ func (h *TaskHandler) HandleGetV1(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 400
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	if err := json.UnmarshalRead(r.Body, &request); err != nil {
 		slog.WarnContext(ctx, "handler.TaskHandler.HandleGetV1: request json decode error", "err", err)
 		response.RenderJson(ctx, w, http.StatusBadRequest, response.ErrorJson{ErrorCode: response.ErrInvalidRequestBody})
 		return
@@ -93,7 +93,7 @@ func (h *TaskHandler) HandleCreateV1(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 400
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	if err := json.UnmarshalRead(r.Body, &request); err != nil {
 		slog.WarnContext(ctx, "handler.TaskHandler.HandleCreateV1: request json decode error", "err", err)
 		response.RenderJson(ctx, w, http.StatusBadRequest, response.ErrorJson{ErrorCode: response.ErrInvalidRequestBody})
 		return
@@ -136,7 +136,7 @@ func (h *TaskHandler) HandleUpdateV1(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 400
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	if err := json.UnmarshalRead(r.Body, &request); err != nil {
 		slog.WarnContext(ctx, "handler.TaskHandler.HandleUpdateV1: request json decode error", "err", err)
 		response.RenderJson(ctx, w, http.StatusBadRequest, response.ErrorJson{ErrorCode: response.ErrInvalidRequestBody})
 		return
@@ -181,7 +181,7 @@ func (h *TaskHandler) HandleDeleteV1(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 400
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	if err := json.UnmarshalRead(r.Body, &request); err != nil {
 		slog.WarnContext(ctx, "handler.TaskHandler.HandleDeleteV1: request json decode error", "err", err)
 		response.RenderJson(ctx, w, http.StatusBadRequest, response.ErrorJson{ErrorCode: response.ErrInvalidRequestBody})
 		return
@@ -224,7 +224,7 @@ func (h *TaskHandler) HandleDoneV1(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 400
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	if err := json.UnmarshalRead(r.Body, &request); err != nil {
 		slog.WarnContext(ctx, "handler.TaskHandler.HandleDoneV1: request json decode error", "err", err)
 		response.RenderJson(ctx, w, http.StatusBadRequest, response.ErrorJson{ErrorCode: response.ErrInvalidRequestBody})
 		return

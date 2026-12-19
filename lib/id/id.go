@@ -1,9 +1,6 @@
 package id
 
-import (
-	"crypto/rand"
-	"encoding/hex"
-)
+import "uuid"
 
 type Generator interface {
 	NewID() string
@@ -12,9 +9,5 @@ type Generator interface {
 type SecureGenerator struct{}
 
 func (SecureGenerator) NewID() string {
-	b := make([]byte, 16) // 128bit
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	return hex.EncodeToString(b)
+	return uuid.NewV7().String()
 }

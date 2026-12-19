@@ -17,7 +17,7 @@ type Task struct {
 func MapTask(t *task.Task) Task {
 	return Task{
 		ID:        t.ID,
-		Title:     string(t.Title),
+		Title:     t.Title,
 		Status:    string(t.Status),
 		CreatedAt: t.CreatedAt,
 		UpdatedAt: t.UpdatedAt,
