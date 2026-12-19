@@ -1,263 +1,122 @@
 # アーキテクチャ
 
-## 概要
+## 設計方針
 
-[The Clean Architecture](https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html)をベースに設計
+- **標準ライブラリだけで実装する。** ルーティング、JSON、ログ、ID の生成、テストまで、すべて Go の標準ライブラリで実装する。
+- **層は最小限にする。** パッケージは HTTP 層 (`httpapi`) とドメイン層 (`task`) の 2 つだけにする。
+- **依存は一方向にする。** `cmd/server` → `internal/httpapi` → `internal/task` の向きにだけ依存し、`task` は HTTP を知らない。
+- **インターフェースは差し替える境界にだけ置く。** 実装を差し替える前提があるのは永続化 (`task.Store`) だけなので、インターフェースはそこにだけ定義する。
+
+ディレクトリ構成は Go 公式の [Organizing a Go module](https://go.dev/doc/modules/layout#server-project) のサーバープロジェクトの構成に従い、コマンドを `cmd/` に、サーバーの実装を `internal/` に置く。`internal/` 配下のパッケージはこのモジュールの外からは import できない。
 
 ```mermaid
-block
-	columns 1
-	interface space
-	usecase space
-	domain space
-	infrastructure
-
-	interface --> usecase
-	usecase --> domain
-	infrastructure -- "依存性逆転" --> domain
+flowchart LR
+    main["cmd/server"] --> httpapi["internal/httpapi"]
+    main --> task["internal/task"]
+    httpapi --> task
 ```
 
-- `interface` : ユーザーのリクエストをパースし、usecase を呼び出した結果を json や html などの適切な形に整形してユーザーに返す。
-- `usecase` : domain を使用し、アプリケーション固有の処理フローを実装する。
-- `domain` : ビジネスルールをカプセル化。DB や外部 API リクエストが必要な処理は interface のみ定義する。外部依存なし。
-- `infrastructure` : DB ドライバーや外部 API の SDK などを使用し、domain で定義した interface の実装を行う。
+## cmd/server
 
-## domain
+アプリケーションのエントリーポイント。次のことだけを行う。
 
-```
-├── domain/
-│  └── task/
-│      ├── entity.go     # task構造体とメソッドを定義
-│      ├── errors.go     # エラーを定義
-│      ├── factory.go    # taskインスタンスを作成するための構造体
-│      └── repository.go # データのアクセスメソッドのinterfaceを定義
-```
+1. 環境変数から設定を読み込む (`PORT`)。
+2. 依存を組み立てる (`MemoryStore` → `Service` → `http.Handler`)。
+3. `http.Server` を起動し、`SIGINT` / `SIGTERM` を受け取ったら処理中のリクエストを待ってから終了する (Graceful shutdown)。
 
-### entity.go
+`os.Exit` は `defer` を実行しないため、処理は `run` 関数に書いてエラーを返し、`main` は終了コードを決めるだけにしている。
 
-データモデルを表す構造体と紐づくメソッドを定義する。
+`http.Server` にはタイムアウトを設定し、応答の遅いクライアントに接続を占有されないようにしている。サーバー内部のエラーログ (`ErrorLog`) も `slog.NewLogLogger` で構造化ログに揃えている。
 
-[Effective Go](https://go.dev/doc/effective_go#Getters)に従い、外部からアクセスされるフィールドは public で定義し、Getter は定義しない。
+## internal/task
 
-```go
-type Status string
+タスク管理のドメイン層。HTTP やデータベースなどの入出力の詳細に依存しない。
 
-const (
-	StatusTodo Status = "TODO"
-	StatusDone Status = "DONE"
-)
+| ファイル      | 内容                                                            |
+| ------------- | --------------------------------------------------------------- |
+| `task.go`     | `Task`・`Status`・`Patch` の型、ルール (バリデーション)、エラー |
+| `service.go`  | ユースケース (`Service`) と永続化のインターフェース (`Store`)   |
+| `memstore.go` | `Store` のメモリ上の実装 (`MemoryStore`)                        |
 
-type Task struct {
-	ID        string
-	Title     string
-	Status    Status
-	CreatedAt time.Time
-	UpdatedAt time.Time
-}
+- **ルールは `task.go` に集約する。** タイトルの正規化と長さの制限、ステータスの値の検証などは `Task` の作成 (`newTask`) と更新 (`Task.apply`) の中で行う。
+- **`Service` はユースケースの入口。** HTTP 以外 (CLI、gRPC、バッチ処理など) からも同じように呼び出せる。
+- **`Store.Update` は「読み取り → 変更 → 保存」をアトミックに行う。** 変更内容を関数で受け取ることで、トランザクションを管理するための抽象を別に用意せずに、同時更新による更新の消失を防ぐ。データベースで実装する場合は、トランザクション内で `SELECT ... FOR UPDATE` と `UPDATE` を行う形に対応する。
+- **エラーは番兵エラー (`ErrNotFound`、`ErrInvalid`) で表す。** 呼び出し側は `errors.Is` で種類を判定する。`ErrInvalid` をラップしたエラーのメッセージはクライアントに返しても安全な内容にしている。
+- **時刻は `time.Now` を直接使う。** テストでは `testing/synctest` の偽の時計で時刻を固定するため、時計のインターフェースを注入する必要がない。
+- **ID は `uuid.NewV7` で生成する。** UUIDv7 は生成順に並ぶため、データベースの主キーにも使いやすい。
 
-func (t *Task) UpdateStatus(status Status) error {
-	ps, err := ParseStatus(string(status))
-	if err != nil {
-		return fmt.Errorf("task.UpdateStatus: %w", err)
-	}
-	t.Status = ps
-	return nil
-}
+## internal/httpapi
 
-func ParseStatus(status string) (Status, error) {
-	switch s := Status(status); s {
-	case StatusTodo, StatusDone:
-		return s, nil
-	default:
-		return "", fmt.Errorf("task.ParseStatus: %w", ErrInvalidStatus)
-	}
-}
-```
+HTTP 層。リクエストを解析して `task.Service` を呼び出し、結果を JSON で返す。
 
-### errors.go
+| ファイル        | 内容                                                             |
+| --------------- | ---------------------------------------------------------------- |
+| `handler.go`    | `NewHandler` (すべてのルートの登録) と共通の依存                 |
+| `task.go`       | `/tasks` のハンドラと、リクエスト・レスポンスの型                |
+| `json.go`       | JSON の読み書き、Problem Details、エラーとステータスコードの対応 |
+| `middleware.go` | リクエストのログ出力                                             |
 
-対象 domain の操作で発生するエラーを定義
+- **ルートは `NewHandler` に集約する。** この関数を見ればすべてのエンドポイントが分かる。Go 1.22 以降の `ServeMux` のパターン (`"GET /tasks/{id}"` など) でメソッドとパスパラメータを指定し、パスパラメータは `Request.PathValue` で取り出す。
+- **ハンドラにはルールを書かない。** ハンドラは「リクエストの解析 → `Service` の呼び出し → レスポンスの書き込み」だけを行う。
+- **レスポンスの型をドメインの型と分ける。** JSON のフィールド名や形式は API の都合で決め、ドメインの型にフィールドを追加しても自動的に API に露出しないようにする。
+- **エラーとステータスコードの対応は `writeError` に集約する。**
 
-```go
-var (
-	ErrInvalidID     = errors.New("task: invalid id")
-	ErrInvalidStatus = errors.New("task: invalid status")
-	ErrInvalidTitle  = errors.New("task: invalid title")
-	ErrNotFound      = errors.New("task: not found")
-)
-```
+| エラー                           | ステータスコード                                       |
+| -------------------------------- | ------------------------------------------------------ |
+| `*http.MaxBytesError`            | `413 Request Entity Too Large`                         |
+| `*badRequestError` (JSON の不正) | `400 Bad Request`                                      |
+| `task.ErrInvalid`                | `422 Unprocessable Entity`                             |
+| `task.ErrNotFound`               | `404 Not Found`                                        |
+| その他                           | `500 Internal Server Error` (詳細はログにだけ出力する) |
 
-### factory.go
+### JSON の扱い
 
-entity 構造体のコンストラクタを提供する Factory Method を定義する。
+JSON の読み書きには Go 1.27 で追加された `encoding/json/v2` を使う。v1 (`encoding/json`) よりも安全なデフォルトになっている。
 
-```go
-type Factory struct {
-	idGenerator id.Generator
-}
+- 重複したフィールド名や不正な UTF-8 を拒否する。
+- フィールド名の大文字と小文字を区別する。
+- nil のスライスを `null` ではなく `[]` として出力する。
 
-func NewFactory(
-	idGenerator id.Generator,
-) *Factory {
-	return &Factory{
-		idGenerator: idGenerator,
-	}
-}
+これに加えて `json.RejectUnknownMembers(true)` で未知のフィールドを拒否し、フィールド名の打ち間違いを検出できるようにしている。省略したフィールドを無視する `PATCH` では特に重要になる。
 
-func (f *Factory) New(title string) *Task {
-	id := f.idGenerator.NewID()
-	return &Task{
-		ID:        id,
-		Title:     title,
-		Status:    StatusTodo,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-	}
-}
-```
+`json.SemanticError` のメッセージには Go の型名が含まれるため、クライアントにはフィールドの位置 (JSON Pointer) だけを含むメッセージに変換して返す。
 
-### repository.go
+## テスト
 
-データのアクセスメソッドの interface を定義
+| パッケージ         | 方針                                                                                                      |
+| ------------------ | --------------------------------------------------------------------------------------------------------- |
+| `internal/task`    | `Service` のルールと `MemoryStore` の並行安全性を確認する                                                 |
+| `internal/httpapi` | `NewHandler` が返すハンドラに `httptest` でリクエストを送り、ステータスコード・ヘッダー・ボディを確認する |
 
-tx に nil を渡すとトランザクション無しで実行する。
+- 時刻に依存するテストは `synctest.Test` の中で実行する。バブル内の時計は 2000-01-01 00:00:00 UTC から始まり、`time.Sleep` で即座に進むため、作成日時や更新日時を正確に検証できる。
+- テスト中のログは `t.Output()` に出力し、失敗したテストや `go test -v` のときだけ表示されるようにしている。
 
-```go
-type Repository interface {
-	Get(ctx context.Context, tx tx.Tx, id string) (*Task, error)
-	List(ctx context.Context, tx tx.Tx) ([]*Task, error)
+## 拡張する場合
 
-	Create(ctx context.Context, tx tx.Tx, task *Task) error
-	Update(ctx context.Context, tx tx.Tx, task *Task) error
-	Delete(ctx context.Context, tx tx.Tx, id string) error
-}
-```
+### エンドポイントを追加する
 
-## usecase
+1. 必要なら `task.go` にルールを、`task.Service` にメソッドを追加する。
+2. `internal/httpapi/task.go` にハンドラを追加する。
+3. `NewHandler` にルートを追加する。
+4. `internal/httpapi/handler_test.go` にテストを追加する。
 
-```
-└── usecase/
-    └── task.go
-```
+### リソースを追加する
 
-エンティティ を使用してアプリケーション固有の処理フローを記述する。
+`internal/task` と同じ構成で新しいパッケージ (例: `internal/user`) を作り、`internal/httpapi` にハンドラを追加して、`cmd/server` で組み立てる。
 
-usecase のメソッドを読めば全体の処理の流れを把握できるようにする。
+### データベースを使う
 
-```go
-func (u *TaskUseCase) Get(ctx context.Context, id string) (*task.Task, error) {
-	pi, err := task.ParseID(id)
-	if err != nil {
-		return nil, fmt.Errorf("usecase.TaskUseCase.Get: %w", err)
-	}
+`database/sql` と各データベースのドライバを使って `task.Store` を実装し、`cmd/server/main.go` の `task.NewMemoryStore()` と差し替える。ドメイン層と HTTP 層を変更する必要はない。なお、ドライバは外部モジュールになるため、このリポジトリの範囲外としている。
 
-	task, err := u.taskRepository.Get(ctx, nil, pi)
-	if err != nil {
-		return nil, fmt.Errorf("usecase.TaskUseCase.Get: %w", err)
-	}
+### ミドルウェアを追加する
 
-	return task, nil
-}
-```
+`http.Handler` を受け取って `http.Handler` を返す関数を作り、`NewHandler` で `logRequests` と同じように重ねる。ブラウザから Cookie を使って認証する API にする場合は、CSRF 対策に `http.CrossOriginProtection` (Go 1.25 以降) を使える。
 
-## interface
+## 含めていないもの
 
-domain, usecase が特定の DB や外部 API、フレームワークに依存しないように interface レイヤーで吸収する。
+サンプルとしての汎用性を保つため、次のものは意図的に含めていない。
 
-```
-├── interface/
-│   └── http/
-│       ├── hundler/
-│       │   ├── healthz.go
-│       │   └── task.go
-│       └── response/
-│           ├── error.go
-│           ├── render.go
-│           └── task.go
-```
-
-外部から内向きのリクエストを処理する。
-
-リクエストを usecase が受け取る型にデコードして usecase を呼び出し、結果を json や html などの適切なフォーマットに変換してレスポンスを返す。
-
-```go
-// POST /core/v1/task/get
-func (h *TaskHandler) HandleGetV1(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	var request struct {
-		ID string `json:"id"`
-	}
-
-	// 型のパースだけinterfaceレイヤーで行う。
-	// 詳細なバリデーションはusecase以降で行う。
-	// 400
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-		slog.WarnContext(ctx, "handler.TaskHandler.HandleGetV1: request json decode error", "err", err)
-		response.RenderJson(ctx, w, http.StatusBadRequest, response.ErrorJson{ErrorCode: response.ErrInvalidRequestBody})
-		return
-	}
-
-	t, err := h.taskUseCase.Get(ctx, request.ID)
-
-	// 200
-	if err == nil {
-		response.RenderJson(ctx, w, http.StatusOK, response.MapTask(t))
-		return
-	}
-
-	maps := []response.ErrResMap{
-		// 400
-		{Err: task.ErrInvalidID, StatusCode: http.StatusBadRequest, ErrorCode: response.ErrInvalidRequestBody},
-	}
-
-	for _, m := range maps {
-		if errors.Is(err, m.Err) {
-			slog.ErrorContext(ctx, "handler.TaskHandler.HandleGetV1", "err", err)
-			response.RenderJson(ctx, w, m.StatusCode, response.ErrorJson{ErrorCode: m.ErrorCode})
-			return
-		}
-	}
-
-	// 500
-	slog.ErrorContext(ctx, "handler.TaskHandler.HandleGetV1", "err", err)
-	response.RenderJson(ctx, w, http.StatusInternalServerError, response.ErrorJson{ErrorCode: response.ErrInternalServerError})
-}
-```
-
-## infrastructure
-
-```
-└── infrastructure/
-    └── memory/
-        ├── task/
-        │   └── repository.go
-        └── memory_tx.go
-```
-
-内部から外向きのリクエストを処理する。
-
-domain 層で定義した interface の実装を行う。DB や外部 API などとのやり取りを実装する。
-
-```go
-func NewRepository(
-	tasks map[string]*task.Task,
-) task.Repository {
-	return &repository{
-		tasks: tasks,
-	}
-}
-
-type repository struct {
-	tasks map[string]*task.Task
-}
-
-func (r *repository) Get(ctx context.Context, _ tx.Tx, id string) (*task.Task, error) {
-	t, ok := r.tasks[id]
-	if !ok || t == nil {
-		return nil, fmt.Errorf("task.repository.Get: %w", task.ErrNotFound)
-	}
-
-	return cloneTask(t), nil
-}
-```
+- 外部ライブラリ (ルーター、バリデーション、ロガー、設定の読み込みなど)
+- データベースへの永続化
+- 認証・認可
+- OpenAPI などのスキーマ定義 (API の仕様は [API 仕様](api.md) に記載している)
