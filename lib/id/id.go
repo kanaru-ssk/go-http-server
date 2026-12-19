@@ -1,9 +1,6 @@
 package id
 
-import (
-	"crypto/rand"
-	"encoding/hex"
-)
+import "uuid"
 
 type Generator interface {
 	NewID() string
@@ -11,10 +8,7 @@ type Generator interface {
 
 type SecureGenerator struct{}
 
+// NewID は時系列順にソート可能な UUIDv7 を生成する。
 func (SecureGenerator) NewID() string {
-	b := make([]byte, 16) // 128bit
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	return hex.EncodeToString(b)
+	return uuid.NewV7().String()
 }

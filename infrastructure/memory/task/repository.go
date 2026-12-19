@@ -74,6 +74,6 @@ func cloneTask(t *task.Task) *task.Task {
 	if t == nil {
 		return nil
 	}
-	copy := *t
-	return &copy
+	c := *t
+	return &c
 }
