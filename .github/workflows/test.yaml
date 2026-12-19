@@ -1,23 +1,20 @@
-name: Test
-
 on:
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Setup Go
-        uses: actions/setup-go@v7.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
-          cache: false
-      - name: Format
-        run: go fmt ./...
-      - name: Vet
-        run: go vet -v ./...
-      - name: Test
-        run: go test -v ./...
-      - name: Build
-        run: go build -v ./...
+      - run: go fmt ./... && git diff --exit-code
+      - run: go vet -v ./...
+      - run: go test -v ./...
+      - run: go build -v ./...
